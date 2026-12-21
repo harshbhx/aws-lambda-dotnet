@@ -1,0 +1,90 @@
+name: tmp-2587
+on:
+  push:
+    branches: ["ci/2587-*"]
+permissions:
+  contents: read
+env:
+  DOTNET_NOLOGO: "true"
+  DOTNET_CLI_TELEMETRY_OPTOUT: "true"
+  TESTS: Libraries/test/Amazon.Lambda.Annotations.SourceGenerators.Tests
+jobs:
+  tests:
+    name: full test project (${{ matrix.tfm }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        tfm: [net8.0, net10.0]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            8.0.x
+            10.0.x
+      - name: Build both frameworks (ToUpper_Net8 loads the net8.0 output when it runs on net10.0)
+        run: dotnet build "$TESTS" -v quiet -clp:ErrorsOnly
+      - name: Test
+        shell: bash
+        run: |
+          set -o pipefail
+          dotnet test "$TESTS" --no-build -f "${{ matrix.tfm }}" --logger "trx;LogFileName=${{ matrix.tfm }}.trx" --logger "console;verbosity=normal" 2>&1 \
+            | grep -v -E "^\s*Passed |: warning "
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: trx-${{ matrix.tfm }}
+          path: "**/*.trx"
+
+  generator:
+    name: build generator (netstandard2.0, net8.0, net10.0)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            8.0.x
+            10.0.x
+      - run: dotnet build Libraries/src/Amazon.Lambda.Annotations.SourceGenerator -c Release
+
+  real-build:
+    name: real builds with GenerateDocumentationFile
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      Src: ${{ github.workspace }}/Libraries/src
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            8.0.x
+            10.0.x
+      - run: bash .github/tmp-2587/real-build.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: real-build
+          path: ${{ runner.temp }}/out
+
+  variants:
+    name: new test rejects ${{ matrix.variant }}
+    if: github.ref == 'refs/heads/ci/2587-red'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [braces, unescaped-c]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            8.0.x
+            10.0.x
+      - run: bash .github/tmp-2587/variant.sh "${{ matrix.variant }}"
